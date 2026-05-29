@@ -1,0 +1,20 @@
+# Filter: show only PID + filter settings, exclude raw field definitions
+include:
+  - rollPID
+  - pitchPID
+  - yawPID
+  - levelPID
+  - looptime
+  - motor_pwm_protocol
+  - motor_pwm_rate
+exclude:
+  - "Field I name"
+  - "Field I signed"
+  - "Field I predictor"
+  - "Field I encoding"
+prefix:
+  - dterm_
+  - gyro_lowpass
+  - gyro_notch
+  - iterm
+  - anti_gravity
