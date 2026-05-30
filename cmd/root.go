@@ -6,7 +6,7 @@ import (
 	"os"
 )
 
-const version = "1.0.0"
+const version = "1.1.0"
 
 const usage = `bbl-tool — Betaflight Blackbox Log (BBL) analyzer  v` + version + `
 
@@ -16,16 +16,17 @@ Usage:
 Commands:
   parse   Parse and display BBL file header in human-readable form
   diff    Compare headers between two BBL files
-  yaml    Export header fields as YAML (supports field filtering)
-  version Print version information
+  json    Export header fields as JSON (supports field filtering)
+  query   Extract one or more fields across multiple BBL files
 
 Run 'bbl-tool <command> --help' for command-specific help.
 
 Examples:
   bbl-tool parse flight.bbl
   bbl-tool diff before.bbl after.bbl --only-changes
-  bbl-tool yaml flight.bbl --prefix pid,rate
-  bbl-tool yaml flight.bbl --filter-file filters.yaml --out result.yaml
+  bbl-tool json flight.bbl --prefix pid,dterm
+  bbl-tool query --field gyro_lpf2_static_hz data/*.bbl
+  bbl-tool query --field rollPID,pitchPID,yawPID --json data/*.bbl
 `
 
 // Execute is the main entry point.
@@ -40,8 +41,10 @@ func Execute() {
 		runParse(os.Args[2:])
 	case "diff":
 		runDiff(os.Args[2:])
-	case "yaml":
-		runYAML(os.Args[2:])
+	case "json":
+		runJSON(os.Args[2:])
+	case "query":
+		runQuery(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Printf("bbl-tool version %s\n", version)
 	case "help", "--help", "-h":
