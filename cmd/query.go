@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"text/tabwriter"
 )
 
 type queryRow struct {
@@ -121,56 +120,88 @@ Examples:
 
 func printQueryTable(rows []queryRow, fieldNames []string, showLog bool, noColor bool) {
 	c := func(code string) string {
-		if noColor { return "" }
+		if noColor {
+			return ""
+		}
 		return code
 	}
 
-	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-
-	// Header row
-	fmt.Fprintf(tw, "%s%-36s", c("\033[1m\033[36m"), "FILE")
+	// ── compute column widths from actual content (not byte lengths) ──────
+	fileW := len("FILE")
+	for _, r := range rows {
+		if len(r.File) > fileW {
+			fileW = len(r.File)
+		}
+	}
+	logW := 0
 	if showLog {
-		fmt.Fprintf(tw, "\t%-4s", "LOG")
+		logW = len("LOG")
+		for _, r := range rows {
+			w := 1 + len(fmt.Sprintf("%d", r.LogIndex)) // "#N"
+			if w > logW {
+				logW = w
+			}
+		}
 	}
-	for _, f := range fieldNames {
-		fmt.Fprintf(tw, "\t%-22s", strings.ToUpper(f))
+	valW := make([]int, len(fieldNames))
+	for i, f := range fieldNames {
+		valW[i] = len(f) // header width
+		for _, r := range rows {
+			if len(r.Values[f]) > valW[i] {
+				valW[i] = len(r.Values[f])
+			}
+		}
 	}
-	fmt.Fprintf(tw, "%s\n", c("\033[0m"))
 
-	// Separator
-	fmt.Fprintf(tw, "%s%-36s", c("\033[2m"), strings.Repeat("─", 36))
+	gap := 2 // spaces between columns
+
+	// ── header row ────────────────────────────────────────────────────────
+	fmt.Fprintf(os.Stdout, "%s%-*s%s", c("\033[1m\033[36m"), fileW, "FILE", c("\033[0m"))
 	if showLog {
-		fmt.Fprintf(tw, "\t%-4s", "────")
+		fmt.Fprintf(os.Stdout, "%s%-*s%s", strings.Repeat(" ", gap), logW, "LOG", "")
 	}
-	for range fieldNames {
-		fmt.Fprintf(tw, "\t%-22s", strings.Repeat("─", 22))
+	for i, f := range fieldNames {
+		fmt.Fprintf(os.Stdout, "%s%-*s", strings.Repeat(" ", gap), valW[i], strings.ToUpper(f))
 	}
-	fmt.Fprintf(tw, "%s\n", c("\033[0m"))
+	fmt.Fprintln(os.Stdout)
 
-	// Data rows
+	// ── separator (ASCII dashes — 1 byte = 1 char, tabwriter-safe) ───────
+	fmt.Fprintf(os.Stdout, "%s%s%s", c("\033[2m"), strings.Repeat("-", fileW), c("\033[0m"))
+	if showLog {
+		fmt.Fprintf(os.Stdout, "%s%s", strings.Repeat(" ", gap), strings.Repeat("-", logW))
+	}
+	for i := range fieldNames {
+		fmt.Fprintf(os.Stdout, "%s%s", strings.Repeat(" ", gap), strings.Repeat("-", valW[i]))
+	}
+	fmt.Fprintln(os.Stdout)
+
+	// ── data rows ─────────────────────────────────────────────────────────
 	prevFile := ""
 	for _, r := range rows {
 		file := r.File
 		if file == prevFile {
-			file = "" // suppress repeated filename for multi-log same file
+			file = ""
 		} else {
 			prevFile = r.File
 		}
-		fmt.Fprintf(tw, "%-36s", file)
+		fmt.Fprintf(os.Stdout, "%-*s", fileW, file)
 		if showLog {
-			fmt.Fprintf(tw, "\t%s#%d%s", c("\033[33m"), r.LogIndex, c("\033[0m"))
+			logStr := fmt.Sprintf("#%d", r.LogIndex)
+			fmt.Fprintf(os.Stdout, "%s%s%-*s%s",
+				strings.Repeat(" ", gap),
+				c("\033[33m"), logW, logStr, c("\033[0m"))
 		}
-		for _, f := range fieldNames {
+		for i, f := range fieldNames {
 			v := r.Values[f]
 			valColor := ""
 			if !noColor && v != "—" && v != "0" {
 				valColor = "\033[33m"
 			}
-			fmt.Fprintf(tw, "\t%s%-22s%s", valColor, v, c("\033[0m"))
+			fmt.Fprintf(os.Stdout, "%s%s%-*s%s",
+				strings.Repeat(" ", gap), valColor, valW[i], v, c("\033[0m"))
 		}
-		fmt.Fprintln(tw)
+		fmt.Fprintln(os.Stdout)
 	}
-	tw.Flush()
 }
 
 func printQueryJSON(rows []queryRow, fieldNames []string, showLog bool) {
