@@ -1,22 +1,23 @@
 // Package bbl provides parsing and analysis utilities for Betaflight Blackbox Log (BBL) files.
 //
-// BBL file format notes:
-//   - Header lines are ASCII text prefixed with "H "  (e.g. "H rollPID:40,40,30")
-//   - A "H Product:..." line marks the start of a new log segment within a file
-//   - After the header block the remainder is binary frame data; we skip it safely
-//     by discarding lines longer than maxLineBytes (binary rarely has newlines
-//     every ≤8 KB, and when it does the line simply won't start with "H ")
+// BBL binary format notes:
+//   - Header lines are ASCII: "H key:value\n"
+//   - "H Product:..." marks the start of a new log segment
+//   - Binary frame data follows headers with NO guaranteed newline before
+//     the next log's "H Product:" line
+//
+// Strategy: scan for the literal byte sequence "H Product:" to locate log
+// boundaries, then parse each segment's header lines normally.
 package bbl
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 )
-
-const maxLineBytes = 8192
 
 // Field is a single key→value header entry, preserving declaration order.
 type Field struct {
@@ -28,7 +29,7 @@ type Field struct {
 type LogHeader struct {
 	LogIndex int
 	Fields   []Field
-	index    map[string]int // key → position in Fields
+	index    map[string]int
 }
 
 func newLogHeader(idx int) *LogHeader {
@@ -59,7 +60,7 @@ type ParseResult struct {
 	Logs     []*LogHeader
 }
 
-// ParseFile reads and parses the headers from a BBL file on disk.
+// ParseFile reads and parses all log headers from a BBL file on disk.
 func ParseFile(path string) (*ParseResult, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -69,88 +70,88 @@ func ParseFile(path string) (*ParseResult, error) {
 	return parseReader(f, path)
 }
 
-func parseReader(r io.Reader, path string) (*ParseResult, error) {
-	result := &ParseResult{FilePath: path}
-	br := bufio.NewReaderSize(r, 1<<20) // 1 MB read buffer
+// needle is the byte sequence that marks the start of every BBL log segment.
+var needle = []byte("H Product:")
 
-	var cur *LogHeader
-	logIdx := 0
+// parseReader splits the stream into log segments by scanning for "H Product:"
+// regardless of newline boundaries (handles binary frame data between logs).
+func parseReader(r io.Reader, path string) (*ParseResult, error) {
+	// Read the full file; BBL header sections are tiny (a few KB each),
+	// binary frame data may be large but we still need to scan through it.
+	// For very large files, a chunked implementation would be needed, but
+	// typical flight logs are well under 100 MB.
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("reading %q: %w", path, err)
+	}
+
+	result := &ParseResult{FilePath: path}
+
+	// Find all offsets where "H Product:" occurs.
+	var starts []int
+	remaining := data
+	offset := 0
+	for {
+		idx := bytes.Index(remaining, needle)
+		if idx < 0 {
+			break
+		}
+		starts = append(starts, offset+idx)
+		remaining = remaining[idx+len(needle):]
+		offset += idx + len(needle)
+	}
+
+	if len(starts) == 0 {
+		return result, nil
+	}
+
+	// Each segment runs from starts[i] to starts[i+1] (exclusive).
+	for i, start := range starts {
+		var segEnd int
+		if i+1 < len(starts) {
+			segEnd = starts[i+1]
+		} else {
+			segEnd = len(data)
+		}
+		seg := data[start:segEnd]
+
+		h := parseSegment(seg, i)
+		if h != nil && len(h.Fields) > 0 {
+			result.Logs = append(result.Logs, h)
+		}
+	}
+
+	return result, nil
+}
+
+// parseSegment parses all "H key:value" lines from a single log segment's bytes.
+// The segment starts at "H Product:" so is guaranteed to begin with a header line.
+func parseSegment(seg []byte, logIdx int) *LogHeader {
+	h := newLogHeader(logIdx)
+	br := bufio.NewReader(bytes.NewReader(seg))
 
 	for {
-		line, err := readLimitedLine(br)
-		if line != "" {
-			if key, value, ok := splitHeaderLine(line); ok {
-				if key == "Product" {
-					// New log segment boundary
-					if cur != nil {
-						result.Logs = append(result.Logs, cur)
-						logIdx++
-					}
-					cur = newLogHeader(logIdx)
-				}
-				if cur == nil {
-					cur = newLogHeader(logIdx)
-				}
-				cur.Set(key, value)
+		line, err := br.ReadString('\n')
+		line = strings.TrimRight(line, "\r\n")
+
+		if strings.HasPrefix(line, "H ") {
+			content := line[2:]
+			if ci := strings.Index(content, ":"); ci >= 0 {
+				h.Set(content[:ci], content[ci+1:])
 			}
+		} else if line != "" && !strings.HasPrefix(line, "H ") {
+			// First non-header, non-empty line signals end of header block.
+			// (Binary frame data starts here.)
+			break
 		}
+
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("reading %q: %w", path, err)
+			break
 		}
 	}
 
-	if cur != nil && len(cur.Fields) > 0 {
-		result.Logs = append(result.Logs, cur)
-	}
-	return result, nil
-}
-
-// readLimitedLine reads up to maxLineBytes until '\n'.
-// Lines longer than the limit are silently discarded (binary frame data).
-func readLimitedLine(r *bufio.Reader) (string, error) {
-	var buf [maxLineBytes]byte
-	n := 0
-
-	for {
-		b, err := r.ReadByte()
-		if err != nil {
-			line := strings.TrimRight(string(buf[:n]), "\r")
-			return line, err
-		}
-		if b == '\n' {
-			return strings.TrimRight(string(buf[:n]), "\r"), nil
-		}
-		if n < maxLineBytes {
-			buf[n] = b
-			n++
-		}
-		// If we overflow, keep consuming until '\n' then return empty
-		if n == maxLineBytes {
-			for {
-				b2, err2 := r.ReadByte()
-				if err2 != nil {
-					return "", err2
-				}
-				if b2 == '\n' {
-					return "", nil
-				}
-			}
-		}
-	}
-}
-
-// splitHeaderLine parses "H key:value" → key, value, true.
-func splitHeaderLine(line string) (key, value string, ok bool) {
-	if !strings.HasPrefix(line, "H ") {
-		return "", "", false
-	}
-	content := line[2:]
-	ci := strings.Index(content, ":")
-	if ci < 0 {
-		return "", "", false
-	}
-	return content[:ci], content[ci+1:], true
+	return h
 }

@@ -10,22 +10,23 @@ import (
 
 func runJSON(args []string) {
 	fs := flag.NewFlagSet("json", flag.ExitOnError)
-	logIdx := fs.Int("log", 1, "log index to export (1-based, 0 = all logs)")
-	include := fs.String("include", "", "comma-separated keys to include (case-insensitive)")
-	exclude := fs.String("exclude", "", "comma-separated keys to exclude")
-	prefix := fs.String("prefix", "", "include keys starting with these comma-separated prefixes")
+	logIdx     := fs.Int("log", 0, "log index to export (1-based; 0 = all logs)")
+	include    := fs.String("include", "", "comma-separated keys to include")
+	exclude    := fs.String("exclude", "", "comma-separated keys to exclude")
+	prefix     := fs.String("prefix", "", "include keys starting with these comma-separated prefixes")
 	filterFile := fs.String("filter-file", "", "path to a JSON filter file")
-	outFile := fs.String("out", "", "write output to file instead of stdout")
+	outFile    := fs.String("out", "", "write output to file instead of stdout")
 
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: bbl-tool json [flags] <file.bbl>
 
-Export BBL log header fields as JSON.
+Export BBL log header fields as JSON. Files may contain multiple flight logs;
+use --log 0 (default) to export all, or --log N to pick a specific one.
 
 Filter file format (--filter-file filters.json):
   {
     "include": ["rollPID", "pitchPID"],
-    "exclude": ["Field I name", "Field I signed"],
+    "exclude": ["Field I name"],
     "prefix":  ["dterm_", "gyro_lowpass"]
   }
 
@@ -33,11 +34,10 @@ Flags:`)
 		fs.PrintDefaults()
 		fmt.Fprintln(os.Stderr, `
 Examples:
-  bbl-tool json flight.bbl
+  bbl-tool json flight.bbl                            (all logs)
+  bbl-tool json --log 2 flight.bbl                    (only log #2)
   bbl-tool json --prefix pid,dterm flight.bbl
-  bbl-tool json --include rollPID,pitchPID,yawPID flight.bbl
-  bbl-tool json --filter-file filters.json --out result.json flight.bbl
-  bbl-tool json --log 0 flight.bbl    (export all logs as JSON array)`)
+  bbl-tool json --filter-file filters.json --out out.json flight.bbl`)
 	}
 
 	if err := fs.Parse(args); err != nil {
@@ -117,7 +117,6 @@ Examples:
 // buildFilter merges a filter file with CLI flag overrides.
 func buildFilter(filterFile, include, exclude, prefix string) (*bbl.Filter, error) {
 	var filter *bbl.Filter
-
 	if filterFile != "" {
 		var err error
 		filter, err = bbl.FilterFromFile(filterFile)
@@ -125,22 +124,14 @@ func buildFilter(filterFile, include, exclude, prefix string) (*bbl.Filter, erro
 			return nil, err
 		}
 	}
-
 	if include != "" || exclude != "" || prefix != "" {
 		if filter == nil {
 			filter = &bbl.Filter{}
 		}
-		if include != "" {
-			filter.Include = append(filter.Include, splitCSV(include)...)
-		}
-		if exclude != "" {
-			filter.Exclude = append(filter.Exclude, splitCSV(exclude)...)
-		}
-		if prefix != "" {
-			filter.Prefix = append(filter.Prefix, splitCSV(prefix)...)
-		}
+		if include != "" { filter.Include = append(filter.Include, splitCSV(include)...) }
+		if exclude != "" { filter.Exclude = append(filter.Exclude, splitCSV(exclude)...) }
+		if prefix  != "" { filter.Prefix  = append(filter.Prefix,  splitCSV(prefix)...)  }
 	}
-
 	return filter, nil
 }
 

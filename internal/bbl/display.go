@@ -173,3 +173,25 @@ func truncate(s string, n int) string {
 	}
 	return s[:n-3] + "..."
 }
+
+// PrintFileSummary prints a brief overview of a multi-log BBL file.
+func PrintFileSummary(w io.Writer, result *ParseResult, opts DisplayOptions) {
+	bar := strings.Repeat("─", 72)
+	fmt.Fprintf(w, "\n%s%s%s\n", opts.c(ansiBold+ansiCyan), bar, opts.c(ansiReset))
+	fmt.Fprintf(w, "%s  %s  — %d flight log(s)%s\n",
+		opts.c(ansiBold+ansiWhite), result.FilePath, len(result.Logs), opts.c(ansiReset))
+
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, h := range result.Logs {
+		craft, _ := h.Get("Craft name")
+		start, _ := h.Get("Log start datetime")
+		if craft == "" { craft = "—" }
+		if start == "" { start = "—" }
+		fmt.Fprintf(tw, "  %s#%d%s\t%s\t%s\t%s(%d fields)%s\n",
+			opts.c(ansiYellow), h.LogIndex+1, opts.c(ansiReset),
+			craft, start,
+			opts.c(ansiDim), len(h.Fields), opts.c(ansiReset))
+	}
+	tw.Flush()
+	fmt.Fprintf(w, "%s%s%s\n\n", opts.c(ansiCyan), bar, opts.c(ansiReset))
+}
